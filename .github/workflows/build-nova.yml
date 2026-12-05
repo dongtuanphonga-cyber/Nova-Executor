@@ -1,0 +1,63 @@
+name: Build Nova (.exe & .dll)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Rust Toolchain (MSVC x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup MSVC Build Tools (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build C++ Native Bridge (NovaBridge.dll)
+        shell: cmd
+        run: |
+          if not exist build_cpp mkdir build_cpp
+          cl /nologo /std:c++17 /O2 /LD /EHsc /DNOVABRIDGE_EXPORTS NovaNative\NovaBridge.cpp NovaNative\PipeSender.cpp /link /OUT:build_cpp\NovaBridge.dll
+
+      - name: Build Rust CLI (nova.exe)
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path nova_cli/Cargo.toml
+
+      - name: Build C# WinForms App (NovaExecutor.exe)
+        shell: pwsh
+        run: |
+          dotnet publish NovaUI/NovaExecutor.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained false -o build_csharp
+
+      - name: Assemble release bundle in dist/
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build_cpp\NovaBridge.dll dist\NovaBridge.dll -Force
+          Copy-Item build_cpp\NovaBridge.dll build_csharp\NovaBridge.dll -Force
+          Copy-Item nova_cli\target\release\nova.exe dist\nova.exe -Force
+          Copy-Item build_csharp\NovaExecutor.exe dist\NovaExecutor.exe -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-executor-windows-x64
+          path: dist/
+          retention-days: 14
